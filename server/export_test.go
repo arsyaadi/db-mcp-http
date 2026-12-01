@@ -9,6 +9,55 @@ import (
 	"testing"
 )
 
+func TestNumText(t *testing.T) {
+	for _, c := range []struct {
+		typ  string
+		v    any
+		want string
+	}{
+		{"BIGINT", "123456789012345", "123456789012345"},
+		{"BIGINT", "1234567890123456", ""},
+		{"DECIMAL", "-0.000123456789012345", "-0.000123456789012345"},
+		{"DECIMAL", "0.1234567890123456", ""},
+		{"INT", "007", "007"},
+		{"DECIMAL", "1.5e10", "1.5e10"},
+		{"DOUBLE", 0.30000000000000004, "0.30000000000000004"},
+		{"DOUBLE", 106.82715329999999, "106.82715329999999"},
+		{"FLOAT", 1.5, "1.5"},
+		{"UNSIGNED BIGINT", "7", "7"},
+		{"INT", int64(-42), "-42"},
+		{"INT", "abc", ""},
+		{"VARCHAR", "123", ""},
+		{"INT", true, ""},
+	} {
+		if got := numText(c.typ, c.v); got != c.want {
+			t.Errorf("numText(%s, %v) = %q, want %q", c.typ, c.v, got, c.want)
+		}
+	}
+}
+
+func TestXlsxLongCell(t *testing.T) {
+	b, err := xlsx([]string{"c"}, []string{"TEXT"}, [][]any{{strings.Repeat("é", 40000)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		if f.Name != "xl/worksheets/sheet1.xml" {
+			continue
+		}
+		rc, _ := f.Open()
+		d, _ := io.ReadAll(rc)
+		rc.Close()
+		if n := strings.Count(string(d), "é"); n != 32767 {
+			t.Errorf("cell has %d chars, want 32767", n)
+		}
+	}
+}
+
 func TestXlsx(t *testing.T) {
 	cols := []string{"id", "price", "big", "day", "name", "gone"}
 	types := []string{"INT", "DECIMAL", "BIGINT", "DATE", "VARCHAR", "VARCHAR"}

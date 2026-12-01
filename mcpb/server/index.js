@@ -33,6 +33,17 @@ const stamp = () => {
   const d = new Date(), p = (n) => String(n).padStart(2, '0');
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 };
+// Create a new file in dir, never overwriting: retries with a counter suffix on EEXIST.
+async function openUnique(dir, base) {
+  for (let n = 1; ; n++) {
+    const full = path.join(dir, `${base}-${stamp()}${n > 1 ? `-${n}` : ''}.xlsx`);
+    try {
+      return { fh: await open(full, 'wx'), full };
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+  }
+}
 async function saveExport(result) {
   const text = result.content.filter((c) => c.type === 'text');
   const file = result.content.find((c) => c.type === 'resource' && c.resource?.blob);
@@ -41,22 +52,13 @@ async function saveExport(result) {
     const home = homedir();
     const dir = existsSync(path.join(home, 'Downloads')) ? path.join(home, 'Downloads') : home;
     const base = path.basename(file.resource.uri ?? '', '.xlsx') || 'export';
-    for (let n = 1; ; n++) {
-      const full = path.join(dir, `${base}-${stamp()}${n > 1 ? `-${n}` : ''}.xlsx`);
-      let fh;
-      try {
-        fh = await open(full, 'wx'); // never overwrite
-      } catch (e) {
-        if (e.code === 'EEXIST') continue;
-        throw e;
-      }
-      try {
-        await fh.writeFile(Buffer.from(file.resource.blob, 'base64'));
-      } finally {
-        await fh.close();
-      }
-      return { ...result, content: [...text, { type: 'text', text: `Saved to: ${full}` }] };
+    const { fh, full } = await openUnique(dir, base);
+    try {
+      await fh.writeFile(Buffer.from(file.resource.blob, 'base64'));
+    } finally {
+      await fh.close();
     }
+    return { ...result, content: [...text, { type: 'text', text: `Saved to: ${full}` }] };
   } catch (e) {
     return { isError: true, content: [{ type: 'text', text: `Could not save the Excel file: ${e.message}` }] };
   }
@@ -67,6 +69,7 @@ local.onmessage = (msg) => {
   return !remote
     ? reply(msg, `Server URL "${process.env.MCP_URL}" is invalid. Use the full address, e.g. http://127.0.0.1:3333/mcp`)
     : remote.send(msg).catch((e) => {
+        exportIds.delete(msg.id);
         reply(msg, e.code === 401 ? 'DB server rejected the token. Check the token in the extension settings.' : `Cannot reach DB server at ${parsed.href}: ${e.message}`);
       });
 };

@@ -56,17 +56,19 @@ var (
 )
 
 // numText returns the cell value as a number literal, or "" when it must be a text cell:
-// non-numeric column, not a plain number, or more than 15 significant digits (Excel's float precision; IDs and huge numbers stay exact as text).
+// non-numeric column, not a plain number, or an integer/decimal string with more than 15 significant digits (Excel's float precision; IDs and huge numbers stay exact as text). float64 values are always numbers.
 func numText(typ string, v any) string {
 	if !numericType[typ] {
 		return ""
 	}
 	var s string
+	isFloat := false
 	switch x := v.(type) {
 	case int64:
 		s = strconv.FormatInt(x, 10)
 	case float64:
 		s = strconv.FormatFloat(x, 'g', -1, 64)
+		isFloat = true // a real double is a number whatever its digit count (Excel keeps 15)
 	case string:
 		s = x
 	default:
@@ -74,6 +76,9 @@ func numText(typ string, v any) string {
 	}
 	if !reNumber.MatchString(s) {
 		return ""
+	}
+	if isFloat {
+		return s
 	}
 	m, _, _ := strings.Cut(strings.ToLower(s), "e")
 	m = strings.TrimLeft(strings.NewReplacer("-", "", ".", "").Replace(m), "0")
