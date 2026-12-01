@@ -27,6 +27,9 @@ const maxRows = 200
 // DB-side cap (sql_select_limit) for a SELECT without LIMIT: stops pulling a whole big table, keeps the count exact up to here.
 const countRows = 1000
 
+// Row cap of the export tool (an .xlsx built in memory and sent as one JSON blob).
+const exportRows = 50000
+
 // Domain knowledge lives only in the guide pack: instructions.md, reminder.md, and NN-*.md sections joined in filename order.
 // Built into the binary from server/guide (the slot, git-ignored except its README); GUIDE_DIR overrides it with a folder on disk (edit and restart, no rebuild).
 var instructions, note, guide string
@@ -207,58 +210,65 @@ func dialDB(ctx context.Context, addr string) (net.Conn, error) {
 
 var db *sql.DB
 
+// fetch runs q and returns column names/types, the first `keep` rows (converted with cell) and the total row count seen.
+// selectLimit is the DB-side cap (sql_select_limit); total counts every row up to it.
 // ponytail: one connection per query (no idle pool: pooled conns die silently when the tunnel reconnects); pool if it ever gets busy.
-func run(ctx context.Context, q string) (string, error) {
+func fetch(ctx context.Context, q string, selectLimit, keep int) (cols, types []string, kept [][]any, total int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second) // covers MySQL handshake, and MariaDB which ignores max_execution_time
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return "", err
+		return
 	}
 	defer conn.Close()
 	conn.ExecContext(ctx, "SET SESSION max_execution_time = 30000") // MySQL only; MariaDB ignores
-	conn.ExecContext(ctx, fmt.Sprintf("SET SESSION sql_select_limit = %d", countRows+1))
-	if _, err := conn.ExecContext(ctx, "START TRANSACTION READ ONLY"); err != nil {
-		return "", err
+	conn.ExecContext(ctx, fmt.Sprintf("SET SESSION sql_select_limit = %d", selectLimit))
+	if _, err = conn.ExecContext(ctx, "START TRANSACTION READ ONLY"); err != nil {
+		return
 	}
 	defer conn.ExecContext(context.Background(), "ROLLBACK")
 	rs, err := conn.QueryContext(ctx, q)
 	if err != nil {
-		return "", err
+		return
 	}
 	defer rs.Close()
 	cts, err := rs.ColumnTypes()
 	if err != nil {
-		return "", err
+		return
 	}
-	cols := make([]string, len(cts))
+	cols, types = make([]string, len(cts)), make([]string, len(cts))
 	for i, ct := range cts {
-		cols[i] = ct.Name()
+		cols[i], types[i] = ct.Name(), ct.DatabaseTypeName()
 	}
-	kept := [][]any{}
-	total := 0
+	kept = [][]any{}
 	for rs.Next() {
 		vals := make([]any, len(cts))
 		ptrs := make([]any, len(cts))
 		for i := range vals {
 			ptrs[i] = &vals[i]
 		}
-		if err := rs.Scan(ptrs...); err != nil {
-			return "", err
+		if err = rs.Scan(ptrs...); err != nil {
+			return
 		}
 		total++
-		if total > maxRows {
+		if total > keep {
 			continue
 		}
-		for i, ct := range cts {
-			vals[i] = cell(ct.DatabaseTypeName(), vals[i])
+		for i := range cts {
+			vals[i] = cell(types[i], vals[i])
 		}
 		kept = append(kept, vals)
 	}
-	if err := rs.Err(); err != nil {
+	err = rs.Err()
+	return
+}
+
+func run(ctx context.Context, q string) (string, error) {
+	cols, _, rows, total, err := fetch(ctx, q, countRows+1, maxRows)
+	if err != nil {
 		return "", err
 	}
-	return format(cols, kept, total), nil
+	return format(cols, rows, total), nil
 }
 
 // cell maps a driver value to JSON: BIGINT/DECIMAL and dates as strings (no float precision loss), binary as a size.
@@ -326,7 +336,8 @@ func okResult(text string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}
 }
 
-func newServer() *mcp.Server {
+// export=true adds the export tool: only for the Desktop bridge, which saves the file and hides it from the model.
+func newServer(export bool) *mcp.Server {
 	s := mcp.NewServer(&mcp.Implementation{Name: getenv("MCP_NAME", "db-mcp"), Version: "0.1.0"}, &mcp.ServerOptions{
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
@@ -336,6 +347,9 @@ func newServer() *mcp.Server {
 		{"list_tables", "List all tables/views in the database.", noArgs},
 		{"describe_table", "Show a table's columns, types, and comments. Use before writing a query.", `{"type":"object","properties":{"table":{"type":"string"}},"required":["table"]}`},
 		{"query", fmt.Sprintf("Run one read query (SELECT/SHOW/DESCRIBE/EXPLAIN). Read-only, max %d rows, 30s timeout. Always use LIMIT or aggregation. Use the status meanings and formulas from get_guide. Results are for you to analyze, not to paste raw to the user.", maxRows), `{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`},
+	}
+	if export {
+		tools = append(tools, struct{ name, desc, schema string }{"export", fmt.Sprintf("Export the result of one read query (SELECT...) to an Excel file saved in the user's Downloads folder, up to %d rows. Use when the user asks for a list or raw data as a file/Excel. You only get a summary (row count, columns, first rows), not the data, so do analysis with query + aggregation. Same rules as query (use the status meanings from get_guide).", exportRows), `{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`})
 	}
 	for _, t := range tools {
 		name := t.name
@@ -355,6 +369,7 @@ func call(ctx context.Context, name string, raw json.RawMessage) *mcp.CallToolRe
 	json.Unmarshal(raw, &args) // empty/invalid -> nil args -> per-tool error
 	var out string
 	var err error
+	var res *mcp.CallToolResult
 	switch name {
 	case "get_guide":
 		return okResult(guide)
@@ -372,6 +387,15 @@ func call(ctx context.Context, name string, raw json.RawMessage) *mcp.CallToolRe
 			return errResult(msg)
 		}
 		out, err = run(ctx, q)
+	case "export":
+		q, _ := args["sql"].(string)
+		if msg := checkReadOnly(q); msg != "" {
+			return errResult(msg)
+		}
+		res, err = export(ctx, q)
+	}
+	if err == nil && res != nil {
+		return res
 	}
 	if err != nil {
 		var me *mysql.MySQLError
@@ -464,10 +488,16 @@ func setupSSH() {
 
 // ponytail: static bearer token; claude.ai custom connectors need OAuth instead — add before exposing publicly.
 func newHandler(token string) http.Handler {
-	// Stateless: one shared server, no sessions, plain JSON responses (no SSE).
+	// Stateless: shared servers, no sessions, plain JSON responses (no SSE).
 	// Localhost (DNS-rebinding) protection off: it 403s requests via a reverse proxy, and the bearer token already blocks rebinding.
-	srv := newServer()
-	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv },
+	// The export tool is offered only to the Desktop bridge (X-Mcp-Export: file); other clients would get the whole file into the model context.
+	srv, exportSrv := newServer(false), newServer(true)
+	mcpHandler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		if r.Header.Get("X-Mcp-Export") == "file" {
+			return exportSrv
+		}
+		return srv
+	},
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
 	expected := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

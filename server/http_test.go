@@ -42,3 +42,23 @@ func TestHandler(t *testing.T) {
 		}
 	}
 }
+
+func TestToolsListExportGate(t *testing.T) {
+	h := newHandler("0123456789abcdef")
+	for hdr, want := range map[string]bool{"": false, "file": true} {
+		r := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 3333}))
+		r.Header.Set("Authorization", "Bearer 0123456789abcdef")
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", "application/json, text/event-stream")
+		if hdr != "" {
+			r.Header.Set("X-Mcp-Export", hdr)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		body := w.Body.String()
+		if w.Code != 200 || strings.Contains(body, `"name":"export"`) != want || !strings.Contains(body, `"name":"query"`) {
+			t.Errorf("header %q: want export=%v, got %d: %s", hdr, want, w.Code, body)
+		}
+	}
+}
