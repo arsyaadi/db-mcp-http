@@ -342,14 +342,18 @@ func newServer(export bool) *mcp.Server {
 		Instructions: instructions,
 		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
 	})
+	queryDesc := fmt.Sprintf("Run one read query (SELECT/SHOW/DESCRIBE/EXPLAIN). Read-only, max %d rows, 30s timeout. Always use LIMIT or aggregation. Use the status meanings and formulas from get_guide. Results are for you to analyze, not to paste raw to the user.", maxRows)
+	if export {
+		queryDesc += " A list the user wants as Excel/a file, or longer than fits in chat, goes to export instead (all rows, not this cap)."
+	}
 	tools := []struct{ name, desc, schema string }{
 		{"get_guide", "Guide for this database: domain, flows, status meanings, column meanings, formulas, analysis playbook, answer rules. REQUIRED: call once at the start of every conversation, before any other tool. It is not in the server instructions.", noArgs},
 		{"list_tables", "List all tables/views in the database.", noArgs},
 		{"describe_table", "Show a table's columns, types, and comments. Use before writing a query.", `{"type":"object","properties":{"table":{"type":"string"}},"required":["table"]}`},
-		{"query", fmt.Sprintf("Run one read query (SELECT/SHOW/DESCRIBE/EXPLAIN). Read-only, max %d rows, 30s timeout. Always use LIMIT or aggregation. Use the status meanings and formulas from get_guide. Results are for you to analyze, not to paste raw to the user.", maxRows), `{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`},
+		{"query", queryDesc, `{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`},
 	}
 	if export {
-		tools = append(tools, struct{ name, desc, schema string }{"export", fmt.Sprintf("Export the result of one read query (SELECT...) to an Excel file saved in the user's Downloads folder, up to %d rows. Use when the user asks for a list or raw data as a file/Excel. You only get a summary (row count, columns, first rows), not the data, so do analysis with query + aggregation. Same rules as query (use the status meanings from get_guide).", exportRows), `{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`})
+		tools = append(tools, struct{ name, desc, schema string }{"export", fmt.Sprintf("Export the full result of one read query (SELECT...) to an Excel file saved in the user's Downloads folder, up to %d rows. Use whenever the user wants data as Excel/a file, or a list too long for chat (query stops at %d rows). Export every matching row: no LIMIT unless the user asked for a number of rows, no aggregation unless they asked for a recap; never cut it to %d rows or offer a summary instead of the file. Each column's alias is its Excel header: name every column in plain business words in the user's language with a backtick alias (AS `Order Date`), never a raw column name or snake_case; map status/type codes to their names. Keep numbers and money as plain numbers so Excel can sum them. You only get a summary (row count, columns, first rows), not the data; for analysis use query with aggregation. Status meanings, formulas and column meanings from get_guide.", exportRows, maxRows, maxRows), `{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}`})
 	}
 	for _, t := range tools {
 		name := t.name

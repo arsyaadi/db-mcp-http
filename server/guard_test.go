@@ -7,7 +7,7 @@ import (
 )
 
 func TestAllowsReads(t *testing.T) {
-	for _, q := range []string{"SELECT 1", "select * from t limit 5;", "  /* hi */ SHOW TABLES", "DESCRIBE t", "WITH x AS (SELECT 1) SELECT * FROM x", "-- c\nSELECT 1"} {
+	for _, q := range []string{"SELECT 1", "select * from t limit 5;", "  /* hi */ SHOW TABLES", "DESCRIBE t", "WITH x AS (SELECT 1) SELECT * FROM x", "-- c\nSELECT 1", "SELECT i.no_faktur_pgi AS `No. Faktur`, i.imei_sn AS `IMEI / SN` FROM inventories i"} {
 		if msg := checkReadOnly(q); msg != "" {
 			t.Errorf("%q blocked: %s", q, msg)
 		}
