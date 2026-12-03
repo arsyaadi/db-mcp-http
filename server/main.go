@@ -30,6 +30,9 @@ const countRows = 1000
 // Row cap of the export tool (an .xlsx built in memory and sent as one JSON blob).
 const exportRows = 50000
 
+// Cell budget (columns x kept rows) of one fetch: bounds the memory of a wide export.
+const maxCells = 2_000_000
+
 // Appended to the truncation note: the user must learn, in plain words, why the list is not complete.
 const fullList = " If the user wants every row: use the export tool if you have it. Otherwise tell the user in plain words, without naming tools, queries or row limits, why the list is not complete: chat shows only part of it (give the total count), and the full list comes as an Excel file only through the Claude Desktop extension; then offer a recap or a split (per month/branch)."
 
@@ -261,6 +264,10 @@ func fetch(ctx context.Context, q string, selectLimit, keep int) (cols, types []
 			vals[i] = cell(types[i], vals[i])
 		}
 		kept = append(kept, vals)
+		if len(kept)*len(cts) > maxCells {
+			err = errors.New("result too large (too many columns x rows); select fewer columns or narrow the query")
+			return
+		}
 	}
 	err = rs.Err()
 	return

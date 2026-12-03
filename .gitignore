@@ -8,3 +8,4 @@ node_modules/
 # Build slot: copy a pack's served files into server/guide/ before building; only its README is tracked.
 /server/guide/*
 !/server/guide/README.md
+/mcpb/vendor/
