@@ -81,13 +81,28 @@ Artifact page
 
 why the details are like this:
 
-- `host:Database__Remote_` is the extension's `display_name` ("Database (Remote)") with every char outside `[A-Za-z0-9_-]` turned into `_`. rename the extension = the pages, the skill and the pack's "Charts" rule all have to follow.
+- `host:Database__Remote_` is the extension's `display_name` ("Database (Remote)") with every char outside `[A-Za-z0-9_-]` turned into `_`. rename the extension = the pages and the pack's "Charts" rule all have to follow.
 - the 200-row cap still applies. the page splits the period (e.g. Jan–Jun and Jul–Dec). that's cheap, the loop runs in the browser, not in the model's tokens.
 - why parse up to the blank line ? `query` adds the truncation note and the reminder after the JSON. change the output shape in `format()` and existing pages break.
 - platform limits: only works in Claude Desktop with the extension on, and only for the artifact's owner. a shared link just shows an error for everyone else. data isn't pushed, it's fetched when the page opens or reloads (5-minute cache).
-- reference code: [.claude/skills/openui-artifact/examples/live-db.tools.js](../.claude/skills/openui-artifact/examples/live-db.tools.js).
+- reference code: the README ("Live charts from an artifact") has the snippet that calls `query` from the page and parses it.
 
-## 5. layered safety: why the guard isn't the only lock
+## 5. problem: staff want nicer UI than chat text → render_ui in the bridge
+
+a summary in chat is walls of text. a proper page (KPI cards, a chart, a table) reads way better. but an artifact can't carry OpenUI's 387 KB of CSS, and the server shouldn't know about UI at all. so the bridge does it, same trick as `export`:
+
+1. Claude calls `get_ui_guide` once (the component guide, `mcpb/server/openui-guide.md`), queries and aggregates, then calls `render_ui(title, program)` with a small OpenUI Lang program. numbers go in as literals.
+2. the bridge ([index.js](../mcpb/server/index.js)) answers both tools itself, they never reach the server. it appends their definitions to the `tools/list` reply.
+3. [render.js](../mcpb/server/render.js) wraps the program with the vendored OpenUI renderer + CSS into one standalone html file. it's saved to `~/Downloads/<MCP_NAME>-<timestamp>.html`, opened in the default browser, and Claude only gets the path.
+
+why it's like this:
+
+- why no server change ? the data was already queried through `query`, with all its guards. the page can't query anything, it only shows what Claude put in.
+- why vendor the bundle at pack time ? `npm run vendor` fetches `@openuidev/browser-bundle@0.2.2` (3 MB) into `mcpb/vendor/`, git-ignored. no CDN at view time, the file works offline.
+- why no model-written JS ? the program is data (OpenUI Lang), rendered by the fixed renderer. `render.js` escapes `</script` and `</style` so nothing can break out of the page.
+- limits: a file in the browser, not a chat artifact, and only through the extension. whatever Claude puts in the page is saved in the file, so aggregate and skip personal data.
+
+## 6. layered safety: why the guard isn't the only lock
 
 non-technical users ask, a model writes the SQL. so assume weird SQL will show up at some point. the layers:
 
@@ -101,21 +116,21 @@ non-technical users ask, a model writes the SQL. so assume weird SQL will show u
 
 a regex guard can miss some SQL trick nobody thought of yet. that's why the real guarantee is in the DB (`SELECT`-only user + read-only transaction), not in the regex.
 
-## 6. operational problems
+## 7. operational problems
 
 - one DB connection per query, no pool ([main.go:222](../server/main.go:222)). pooled connections die silently when the SSH tunnel reconnects, then the next query fails. traffic is low, so one connection per query is cheap. pool it if the server ever gets busy (there's a `ponytail:` comment for it).
 - 35-second timeout in Go, not just `max_execution_time`. MariaDB ignores `max_execution_time`, so Go cuts it off. the timeout covers the MySQL handshake too.
 - SSH is optional. `SSH_HOST` empty = the server connects to `DB_HOST:DB_PORT` directly ([main.go:438](../server/main.go:438)). set it and the server opens one shared tunnel, sends a keepalive every 30 seconds, and reconnects by itself.
 - no SSH = the only gate is the token + the network. keep `base_url` reachable only from the internal network or VPN, or put it behind HTTPS. it's one static token for everyone, per-user access needs OAuth and that's not built yet.
 
-## 7. guide pack: how the model learns the business
+## 8. guide pack: how the model learns the business
 
 - why the guide comes through `get_guide`, not the server instructions ? clients cut the server instructions (Claude Code at 4096 chars), and a cut guide *looks* complete. so `instructions.md` has one job: make the model call `get_guide` first.
 - why `reminder.md` gets added to every result ? in a long chat the early instructions fade, and the model starts showing column names or status codes. a short reminder on every result keeps the rules in play. it costs tokens on every call though, so keep it short.
 - why the pack is embedded in the binary (commit `7cb296d`) ? deploys used to need the binary + a guide folder, and if the folder was missing the server wouldn't start. now the binary and `.env` are enough. `GUIDE_DIR` is still there for hotfixes without a rebuild.
 - why the rules are in English but business terms stay in the user's language ? the model follows English rules the most consistently. business terms have to be used exactly the way users say them.
 
-## 8. summary: problem → solution
+## 9. summary: problem → solution
 
 | problem | solution | where |
 |---|---|---|
@@ -125,13 +140,14 @@ a regex guard can miss some SQL trick nobody thought of yet. that's why the real
 | CSV breaks in decimal-comma Excel | xlsx | [export.go:108](../server/export.go:108) |
 | the export file would land in other clients' context | tool only offered with the `X-Mcp-Export` header | [main.go:504](../server/main.go:504) |
 | wide export eats server RAM | `maxCells` 2M per fetch | [main.go:34](../server/main.go:34) |
-| a chart needs more than 200 points | aggregate, still over ? the artifact queries by itself via `host:` | README, `openui-artifact` skill, guide §1 |
+| a chart needs more than 200 points | aggregate, still over ? the artifact queries by itself via `host:` | README, guide §1 |
+| staff want a nicer page than chat text | `render_ui` in the bridge builds an OpenUI html page and opens it | [index.js](../mcpb/server/index.js), [render.js](../mcpb/server/render.js) |
 | dangerous SQL from the model | 4 layers, the real guarantee is the `SELECT`-only DB user | [guard.go](../server/guard.go), [main.go:222](../server/main.go:222) |
 | connections die after a tunnel reconnect | one connection per query | [main.go:222](../server/main.go:222) |
 | MariaDB ignores the timeout | 35-second context timeout in Go | [main.go:222](../server/main.go:222) |
 | instructions get cut or fade | `get_guide` + `reminder.md` | [guide.example/](../guide.example/) |
 
-## 9. still open
+## 10. still open
 
 - OAuth. right now it's one static token for everyone. OAuth is also what claude.ai (web) needs to connect as a connector.
 - the artifact path from a regular Claude Desktop chat isn't proven yet, only from Claude Code so far. if it doesn't work there, narrow the "Charts" rule in the guide.

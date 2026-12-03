@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "db-remote",
   "display_name": "Database (Remote)",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Ask questions about your data in plain language. Read-only: data cannot be changed.",
   "author": {
     "name": "Arsya"
@@ -41,6 +41,14 @@
     {
       "name": "export",
       "description": "Save data to an Excel file in the Downloads folder."
+    },
+    {
+      "name": "render_ui",
+      "description": "Build a visual summary page (opens in the browser)."
+    },
+    {
+      "name": "get_ui_guide",
+      "description": "Component guide for the summary page."
     }
   ],
   "compatibility": {

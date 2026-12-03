@@ -1,10 +1,12 @@
 {
   "name": "db-remote-mcpb",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "pack": "npx -y @anthropic-ai/mcpb@2.1.2 pack . db-remote.mcpb"
+    "vendor": "rm -rf vendor/openui && mkdir -p vendor/openui && npm pack @openuidev/browser-bundle@0.2.2 --pack-destination vendor && tar -xzf vendor/openuidev-browser-bundle-0.2.2.tgz -C vendor/openui --strip-components=1 package/dist package/LICENSE && rm vendor/*.tgz",
+    "test": "node --test server/*.test.mjs",
+    "pack": "npm run vendor && npx -y @anthropic-ai/mcpb@2.1.2 pack . db-remote.mcpb"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2"
