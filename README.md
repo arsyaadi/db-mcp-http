@@ -4,7 +4,48 @@ Read-only MySQL MCP server over Streamable HTTP, for non-technical users who ask
 
 The DB is reached directly, or through a built-in SSH tunnel when `SSH_HOST` is set (key from `SSH_KEY_PATH`). Auth is a static bearer token for now.
 
-Tools (all read-only): `get_guide` (the guide pack), `list_tables`, `describe_table`, `query` (SELECT/SHOW/DESCRIBE/EXPLAIN only, max 200 rows, 30 s timeout, run in a read-only transaction). Credential columns (passwords, PINs, tokens, API keys...) and `BLOCKED_TABLES` are refused in queries and masked in results.
+Tools (all read-only): `get_guide` (the guide pack), `list_tables`, `describe_table`, `query` (SELECT/SHOW/DESCRIBE/EXPLAIN only, max 200 rows, 30 s timeout, run in a read-only transaction). Credential columns (passwords, PINs, tokens, API keys...) and `BLOCKED_TABLES` are refused in queries and masked in results. Plus `export`, offered only to the Claude Desktop extension (the bridge sends `X-Mcp-Export: file`): the same guarded query, max 50,000 rows, saved as .xlsx in the user's Downloads folder; Claude sees only a summary, not the rows.
+
+## How it works
+
+`query` is for analysis: the DB does the counting and Claude reads a small result. `export` is for raw rows the users want in Excel: they go straight to a file and never enter Claude's context.
+
+```mermaid
+sequenceDiagram
+    actor U as User
+    participant C as Claude Desktop
+    participant B as mcpb bridge (user laptop)
+    participant S as MCP server
+    participant D as MySQL
+
+    U->>C: question
+    C->>B: get_guide
+    B->>S: POST /mcp with Bearer token and X-Mcp-Export header
+    S-->>C: guide pack (statuses, formulas, playbook)
+
+    Note over C,D: query (analysis, the result enters Claude's context)
+    C->>B: query(sql)
+    B->>S: forward
+    S->>S: checkReadOnly
+    S->>D: READ ONLY transaction, sql_select_limit 1001, 35 s timeout
+    D-->>S: rows
+    S-->>C: JSON with the first 200 rows, truncation note, reminder
+    C-->>U: conclusion, key numbers, insight
+
+    Note over C,D: export (raw rows, never enter Claude's context)
+    C->>B: export(sql)
+    B->>S: forward
+    S->>S: checkReadOnly
+    S->>D: READ ONLY transaction, sql_select_limit 50001, 35 s timeout
+    D-->>S: rows
+    S->>S: redact, build .xlsx (max 50,000 rows)
+    S-->>B: summary and .xlsx blob
+    B->>B: save to Downloads as MCP_NAME-timestamp.xlsx
+    B-->>C: summary and file path only (blob dropped)
+    C-->>U: the file is in Downloads
+```
+
+claude.ai and Claude Code connect to the server directly, without the bridge and its header, so they get only the `query` path.
 
 ## Requirements
 
@@ -192,6 +233,8 @@ curl -s http://127.0.0.1:3333/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
+Adding `-H "X-Mcp-Export: file"` lists 5 tools (`export` included).
+
 Only `POST /mcp` is served; wrong token → 401, other paths → 404.
 
 ## Connect
@@ -216,6 +259,15 @@ cd mcpb && npm install && npm run pack   # -> mcpb/db-remote.mcpb (not committed
 
 Share the `.mcpb` file; users double-click it in Claude Desktop and enter the URL (e.g. `http://<server>:3333/mcp`) and token.
 
+### Export to Excel
+
+The Desktop extension also offers `export`: the server runs the query with the same guard, read-only transaction and redaction as `query`, builds an .xlsx, and the bridge saves it to `~/Downloads/<MCP_NAME>-<timestamp>.xlsx`. Claude only gets the row count, the columns and 5 sample rows, so thousands of rows never enter its context.
+
+- Why xlsx, not CSV: Excel in decimal-comma locales (e.g. Indonesian) reads CSV with `;` and a decimal comma, so `1500000.00` mis-parses. xlsx stores numbers locale-free.
+- Limits: 50,000 rows, 35 s timeout, dates are text cells, cells are cut at 32,767 characters (Excel's limit). Numbers with more than 15 digits stay text so IDs are not mangled.
+- Privacy: credential columns are masked, but other personal data (ID numbers, phone, address) lands in the file if the query selects it.
+- Users must reinstall the new `.mcpb` (0.2.0) to get it. Other clients (claude.ai, Claude Code) never see the tool.
+
 ## Before putting it online
 
 - claude.ai / Claude Desktop custom connectors call the server from Anthropic's cloud and only support OAuth (no custom headers), so the bearer token is local/Claude Code only. Add OAuth before exposing it.
@@ -225,5 +277,5 @@ Share the `.mcpb` file; users double-click it in Claude Desktop and enter the UR
 ## Dev
 
 ```bash
-go test ./...               # SQL guard, formatting, .env, guide loading and HTTP auth tests (loads ../guide.example)
+go test ./...               # SQL guard, formatting, export/xlsx, .env, guide loading and HTTP auth tests (loads ../guide.example)
 ```

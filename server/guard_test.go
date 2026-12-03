@@ -7,7 +7,7 @@ import (
 )
 
 func TestAllowsReads(t *testing.T) {
-	for _, q := range []string{"SELECT 1", "select * from t limit 5;", "  /* hi */ SHOW TABLES", "DESCRIBE t", "WITH x AS (SELECT 1) SELECT * FROM x", "-- c\nSELECT 1"} {
+	for _, q := range []string{"SELECT 1", "select * from t limit 5;", "  /* hi */ SHOW TABLES", "DESCRIBE t", "WITH x AS (SELECT 1) SELECT * FROM x", "-- c\nSELECT 1", "SELECT i.no_faktur_pgi AS `No. Faktur`, i.imei_sn AS `IMEI / SN` FROM inventories i"} {
 		if msg := checkReadOnly(q); msg != "" {
 			t.Errorf("%q blocked: %s", q, msg)
 		}
@@ -108,7 +108,7 @@ func TestFormat(t *testing.T) {
 		t.Errorf("got:\n%s", got)
 	}
 	got := format([]string{"a"}, [][]any{}, 250)
-	if !strings.HasPrefix(got, `{"columns":["a"],"rows":[]}`+"\n\n(Truncated: 250 rows, showing 200. Use LIMIT/aggregation.)\n\n[Note:") {
+	if !strings.HasPrefix(got, `{"columns":["a"],"rows":[]}`+"\n\n(Truncated: 250 rows, showing 200. Use LIMIT/aggregation."+fullList+")\n\n[Note:") {
 		t.Errorf("got %q", got)
 	}
 }

@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "db-remote",
   "display_name": "Database (Remote)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ask questions about your data in plain language. Read-only: data cannot be changed.",
   "author": {
     "name": "Arsya"
@@ -37,6 +37,10 @@
     {
       "name": "query",
       "description": "Fetch data to answer a question (read-only)."
+    },
+    {
+      "name": "export",
+      "description": "Save data to an Excel file in the Downloads folder."
     }
   ],
   "compatibility": {

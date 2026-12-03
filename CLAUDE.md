@@ -32,6 +32,7 @@ Check before committing: no client/company names, client table names or client b
 - 35 s context timeout wraps the 30 s `max_execution_time` because MariaDB ignores the latter.
 - `cell()` returns BIGINT/DECIMAL/dates as strings (no float precision loss) and binary as `<binary N bytes>`.
 - MySQL error codes are stripped from messages; the model sees only the text.
+- `export` (`server/export.go`) shares `fetch` with `query` but caps at `exportRows` (50,000), redacts, and builds an .xlsx in memory (stdlib zip/xml, numbers as numeric cells only up to 15 significant digits). The result is a text summary plus the file as an embedded resource blob.
 
 ## HTTP
 
@@ -39,7 +40,9 @@ Stateless Streamable HTTP, JSON responses, `POST /mcp` only, static bearer token
 
 ## Adding or renaming a tool
 
-Touch all of: the `tools` list in `newServer`, the `switch` in `call`, `mcpb/manifest.json` `tools` (display only, names must match), the "4 tools" mentions in `README.md`. `mcpb/server/index.js` is a dumb stdio↔HTTP bridge and needs no change.
+Touch all of: the `tools` list in `newServer`, the `switch` in `call`, `mcpb/manifest.json` `tools` (display only, names must match), the "4 tools" mentions in `README.md`. `mcpb/server/index.js` is a stdio↔HTTP bridge and needs no change, except for `export`: it sends `X-Mcp-Export: file`, saves the export blob to Downloads and forwards only the summary.
+
+`export` is registered only when a request carries `X-Mcp-Export: file` (`newHandler` picks between two servers). Any other client would get the whole file into the model context, so never offer it without that header.
 
 ## Style
 
