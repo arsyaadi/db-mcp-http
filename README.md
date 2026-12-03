@@ -47,6 +47,8 @@ sequenceDiagram
 
 claude.ai and Claude Code connect to the server directly, without the bridge and its header, so they get only the `query` path.
 
+Why it is built this way (200-row cap, Excel export, live charts, safety layers), problem by problem: [docs/how-it-works.md](docs/how-it-works.md).
+
 ## Requirements
 
 - Go ≥ 1.25 to build (the server it runs on needs only the binary and `.env` when the pack is built in, or the binary plus a pack folder with `GUIDE_DIR`)
@@ -267,6 +269,45 @@ The Desktop extension also offers `export`: the server runs the query with the s
 - Limits: 50,000 rows, 35 s timeout, dates are text cells, cells are cut at 32,767 characters (Excel's limit). Numbers with more than 15 digits stay text so IDs are not mangled.
 - Privacy: credential columns are masked, but other personal data (ID numbers, phone, address) lands in the file if the query selects it.
 - Users must reinstall the new `.mcpb` (0.2.0) to get it. Other clients (claude.ai, Claude Code) never see the tool.
+
+### Live charts from an artifact
+
+A chart that needs more than 200 rows (daily totals for a year, ~365 rows) does not fit one `query`, and pulling it through the chat would flood Claude's context. Instead Claude publishes an artifact page whose own script calls `query` through the Desktop extension: rows go DB → browser, the model only writes the page and the SQL. No server change: it is the same `query` tool, with the same guard, read-only transaction, redaction and 200-row cap.
+
+```mermaid
+sequenceDiagram
+    actor U as Owner
+    participant P as Artifact page (browser)
+    participant C as Claude Desktop
+    participant B as mcpb bridge (owner's laptop)
+    participant S as MCP server
+    participant D as MySQL
+
+    U->>P: open page / click reload
+    P->>C: claude.use("mcp").callTool("host:Database__Remote_", "query", {sql})
+    C->>C: consent on first call, cache (page sets 5 min)
+    C->>B: query(sql)
+    B->>S: POST /mcp with Bearer token
+    S->>D: READ ONLY transaction, max 200 rows
+    D-->>S: rows
+    S-->>P: JSON + truncation note + reminder (back through B and C)
+    P->>P: parse JSON up to the first blank line, draw chart
+    Note over P,D: repeat per period (e.g. Jan–Jun, Jul–Dec) to stay under 200 rows
+```
+
+How a page is built:
+
+- Declared at publish: `capabilities: {mcp: {servers: [{server: "host:<name>", tools: ["query"]}]}}`. `<name>` is `mcpb/manifest.json` `display_name` with every character outside `[A-Za-z0-9_-]` turned into `_` ("Database (Remote)" → `host:Database__Remote_`). A pack with a renamed extension writes its own name into its guide.
+- The SQL aggregates first (one row per date, series as columns), then the page splits the period so each call stays under 200 rows.
+- The `query` text is JSON `{columns, rows}`, a blank line, then the pack's reminder (and a truncation line past 200 rows). Pages parse up to the first blank line; DECIMAL/BIGINT come as strings. Changing `format` in `server/main.go` breaks these pages.
+- Reference code: `.claude/skills/openui-artifact/` (`dbQuery` and error copy in `examples/live-db.tools.js`), installed by `install-skills.sh`. The model gets the same pattern from `guide.example` §1 "Charts".
+
+Limits:
+
+- Works only in Claude Desktop with the extension on, and only for the artifact's owner (platform rule for local servers). A shared link shows the error state; each person builds their own page.
+- Not push: data refreshes on open, period switch or reload. Auto-refresh via `watchTool` `refetchInterval` is possible (≥30 s), but every refresh runs real queries on the database: keep it ≥5 min on production.
+- The page source holds the SQL (table names, logic), not data. Keep artifacts private; never embed real rows as sample data.
+- Error codes the page shows: `server_not_connected` (extension off / not in Desktop), `not_in_manifest` (access not allowed for this page), `cancelled` (confirm declined), `tool_error` (DB refused the query, e.g. timeout).
 
 ## Before putting it online
 

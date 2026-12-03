@@ -1,0 +1,31 @@
+root = Card([header, kpis, tabs])
+header = CardHeader("Sales overview", "Demo: state, filters, tabs, charts, form, local tool")
+
+kpis = OverviewCardBlock([k1, k2, k3])
+k1 = OverviewCardItem(null, IconText(Icon("wallet"), "info", null, "Revenue"), MetricIndicatorInline("$" + @Sum(orders.amount), "all regions", {direction: "up", value: 12}))
+k2 = OverviewCardItem(null, IconText(Icon("shopping-cart"), "success", null, "Orders"), MetricIndicatorInline("" + @Count(orders)))
+k3 = OverviewCardItem(null, IconText(Icon("map-pin"), "warning", null, "Filtered"), MetricIndicatorInline("" + @Count(shown), $region))
+
+tabs = Tabs([tabTable, tabChart, tabCalc])
+tabTable = TabItem("table", "Orders", [regionSelect, ordersTable, resetBtns])
+tabChart = TabItem("chart", "Chart", [chart])
+tabCalc = TabItem("calc", "Calculator", [calcForm, calcOut])
+
+$region = "all"
+regionSelect = Select("region", [SelectItem("all", "All regions"), SelectItem("North", "North"), SelectItem("South", "South")], "Region", null, $region)
+shown = $region == "all" ? orders : @Filter(orders, "region", "==", $region)
+ordersTable = Table([Col("Customer", shown.customer), Col("Region", shown.region), Col("Amount", shown.amount, "number")])
+resetBtns = Buttons([Button("Show all", @Set($region, "all"), "secondary"), Button("North only", @Set($region, "North"), "tertiary")])
+
+chart = BarChart(["North", "South"], [Series("Revenue", [@Sum(@Filter(orders, "region", "==", "North").amount), @Sum(@Filter(orders, "region", "==", "South").amount)])])
+
+$qty = "3"
+$price = "250"
+calcForm = Form("calc", calcBtns, [fQty, fPrice])
+fQty = FormControl("Quantity", Input("qty", "3", "number", null, $qty))
+fPrice = FormControl("Unit price", Input("price", "250", "number", null, $price))
+calcBtns = Buttons([Button("Reset", @Reset($qty, $price), "secondary")])
+total = Query("multiply", {a: $qty, b: $price}, {value: 0})
+calcOut = TextContent("**Total:** $" + total.value, "large")
+
+orders = [{customer: "Acme", region: "North", amount: 1200}, {customer: "Globex", region: "South", amount: 800}, {customer: "Initech", region: "North", amount: 450}, {customer: "Umbrella", region: "South", amount: 1500}]

@@ -1,6 +1,6 @@
 # db-mcp-http
 
-Generic read-only MySQL MCP server. Setup, env vars, deploy and connect steps: `README.md`.
+Generic read-only MySQL MCP server. Setup, env vars, deploy and connect steps: `README.md`. Why each design choice exists (200-row cap, export, live charts, safety layers): `docs/how-it-works.md`, which links to code lines (`main.go:25` …): when you move or change that code, update its links and the matching explanation.
 
 ## Boundary: engine vs guide pack
 
@@ -16,6 +16,10 @@ Check before committing: no client/company names, client table names or client b
 - The environment comes from `DB_ENV` (prefixed to instructions and guide at startup). Packs write env-specific rules as conditions ("if the database environment is dev: ...").
 - A built-in pack (`server/guide/`) needs a rebuild after edits; a `GUIDE_DIR` pack needs only a restart. The embed glob `guide/*.md` takes every `.md` in the slot, so copy only the served files there.
 - `sources.md` and `review.md` in a pack belong to the `guide-builder` skill (`.claude/skills/guide-builder/`, whose `template/` links to `guide.example/`; installed user-level by `install-skills.sh`) and are never served, because `loadGuide` reads only `instructions.md`, `reminder.md` and `[0-9]*.md`. Changing that glob, the template's files or its section roles means updating the skill too.
+
+## Live-data charts (`.claude/skills/openui-artifact/`)
+
+OpenUI artifact skill plus the live-data pattern: an artifact page calls `query` through `host:<extension name>`, so charts past 200 rows skip the model's context. `guide.example/01-how-to-answer.md` "Charts" points the model at the same pattern; a pack fills in its own host name, which is `mcpb/manifest.json` `display_name` with non-`[A-Za-z0-9_-]` turned into `_`. The page parses the `query` text up to its first blank line (JSON, then truncation line and reminder): changing `format`'s output shape breaks these pages. `install-skills.sh` installs this skill user-level too, replacing any `~/.claude/skills/openui-artifact`.
 
 ## Safety layers (`server/guard.go`, `server/main.go`)
 
