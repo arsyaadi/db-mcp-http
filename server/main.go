@@ -30,6 +30,9 @@ const countRows = 1000
 // Row cap of the export tool (an .xlsx built in memory and sent as one JSON blob).
 const exportRows = 50000
 
+// Appended to the truncation note: the user must learn, in plain words, why the list is not complete.
+const fullList = " If the user wants every row: use the export tool if you have it. Otherwise tell the user in plain words, without naming tools, queries or row limits, why the list is not complete: chat shows only part of it (give the total count), and the full list comes as an Excel file only through the Claude Desktop extension; then offer a recap or a split (per month/branch)."
+
 // Domain knowledge lives only in the guide pack: instructions.md, reminder.md, and NN-*.md sections joined in filename order.
 // Built into the binary from server/guide (the slot, git-ignored except its README); GUIDE_DIR overrides it with a folder on disk (edit and restart, no rebuild).
 var instructions, note, guide string
@@ -308,9 +311,9 @@ func format(cols []string, rows [][]any, total int) string {
 	}{cols, redact(cols, rows)})
 	s := strings.TrimSuffix(b.String(), "\n")
 	if total > countRows {
-		s += fmt.Sprintf("\n\n(Truncated: more than %d rows, showing %d. Result is INCOMPLETE; use aggregation or COUNT(*).)", countRows, maxRows)
+		s += fmt.Sprintf("\n\n(Truncated: more than %d rows, showing %d. Result is INCOMPLETE; use aggregation or COUNT(*).%s)", countRows, maxRows, fullList)
 	} else if total > maxRows {
-		s += fmt.Sprintf("\n\n(Truncated: %d rows, showing %d. Use LIMIT/aggregation.)", total, maxRows)
+		s += fmt.Sprintf("\n\n(Truncated: %d rows, showing %d. Use LIMIT/aggregation.%s)", total, maxRows, fullList)
 	}
 	return s + note
 }
